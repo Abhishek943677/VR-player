@@ -1,5 +1,5 @@
 
-name: Build Abhi VR Player
+name: Build Abhi VR Player APK
 
 on:
   workflow_dispatch:
@@ -12,18 +12,24 @@ permissions:
 
 jobs:
   build:
+    name: Compile Universal Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout source
+
+      # 1. Checkout repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Android project
+      # 2. Extract Android project ZIP
+      - name: Extract Android Project
+        shell: bash
         run: |
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "Project ZIP not found"
+            echo "ERROR: Project ZIP not found"
+            ls -la
             exit 1
           fi
 
@@ -34,30 +40,60 @@ jobs:
             -name settings.gradle.kts -printf '%h\n' | head -n 1)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "Gradle project not found"
+            echo "ERROR: Gradle project not found"
+            find source -maxdepth 4 -type f
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
+          test -f "$PROJECT_DIR/gradlew"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
+
+      # 3. Setup Java
       - name: Setup Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK
+      # 4. Find preinstalled Android SDK manager
+      - name: Locate Android SDK Manager
+        shell: bash
         run: |
-          sdkmanager --install \
+          echo "ANDROID_HOME=$ANDROID_HOME"
+
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: SDK Manager not found"
+            ls -la "$ANDROID_HOME"
+            ls -la "$ANDROID_HOME/cmdline-tools" || true
+            exit 1
+          fi
+
+          echo "SDK Manager found: $SDKMANAGER"
+
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+      # 5. Accept Android SDK licences
+      - name: Accept Android SDK Licences
+        shell: bash
+        run: |
+          yes | "$SDKMANAGER" --licenses || true
+
+      # 6. Install required SDK packages
+      - name: Install Android SDK Packages
+        shell: bash
+        run: |
+          "$SDKMANAGER" --install \
             "platforms;android-36" \
             "build-tools;36.0.0"
 
-          yes | sdkmanager --licenses || true
-
-      - name: Generate debug key
+      # 7. Generate debug signing key
+      - name: Generate Debug Signing Key
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           keytool -genkeypair -v \
@@ -70,16 +106,33 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Compile APK
+      # 8. Compile application
+      - name: Build Android APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon clean assembleDebug
 
-      - name: Export APK
+      # 9. Verify generated APK
+      - name: Verify APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK not generated"
+            exit 1
+          fi
+
+          mkdir -p output
+          cp "$APK" output/Abhis-VR-Player.apk
+
+          ls -lh output/
+
+      # 10. Export APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Abhi-VR-Player-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          name: Abhi-VR-Player-Universal-APK
+          path: output/Abhis-VR-Player.apk
           if-no-files-found: error
           retention-days: 30
