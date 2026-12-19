@@ -9,11 +9,10 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 jobs:
   build:
-    name: Compile Abhi VR Player
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -22,38 +21,34 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Find and extract project ZIP automatically
-      - name: Extract Android project
+      # 2. Find and extract ZIP
+      - name: Extract Android Project
         run: |
-          echo "Searching for Android project ZIP..."
-
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No ZIP file found!"
-            echo "Repository files:"
+            echo "ERROR: Project ZIP not found"
             ls -la
             exit 1
           fi
 
-          echo "Found ZIP: $ZIP_FILE"
+          echo "Found: $ZIP_FILE"
 
           mkdir -p source
           unzip -q "$ZIP_FILE" -d source
 
-          echo "Searching for Gradle project..."
-
-          PROJECT_DIR=$(find source -name settings.gradle.kts -printf '%h\n' | head -n 1)
+          PROJECT_DIR=$(find "$GITHUB_WORKSPACE/source" \
+            -name settings.gradle.kts -printf '%h\n' | head -n 1)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: settings.gradle.kts not found!"
+            echo "ERROR: Gradle project not found"
             find source -maxdepth 4 -type f
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Android project found at: $PROJECT_DIR"
+          echo "Project location: $PROJECT_DIR"
 
           test -f "$PROJECT_DIR/gradlew"
           test -f "$PROJECT_DIR/app/build.gradle.kts"
@@ -65,27 +60,48 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 4. Check Android SDK
-      - name: Check Android SDK
+      # 4. Locate Android SDK Manager
+      - name: Locate Android SDK Manager
+        shell: bash
         run: |
           echo "Android SDK: $ANDROID_HOME"
-          which sdkmanager
-          sdkmanager --version
 
-      # 5. Accept SDK licences
+          SDKMANAGER=$(find "$ANDROID_HOME" \
+            -type f -name sdkmanager 2>/dev/null | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            echo "Android SDK directory:"
+            ls -la "$ANDROID_HOME"
+            echo "Command line tools:"
+            ls -la "$ANDROID_HOME/cmdline-tools" || true
+            exit 1
+          fi
+
+          echo "Found sdkmanager: $SDKMANAGER"
+
+          SDKMANAGER_DIR=$(dirname "$SDKMANAGER")
+
+          echo "$SDKMANAGER_DIR" >> "$GITHUB_PATH"
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+          "$SDKMANAGER" --version
+
+      # 5. Accept Android licences
       - name: Accept Android SDK Licences
         run: |
-          yes | sdkmanager --licenses || true
+          yes | "$SDKMANAGER" --licenses || true
 
-      # 6. Install Android SDK packages
-      - name: Install Android SDK
+      # 6. Install Android SDK
+      - name: Install Android SDK Packages
         run: |
-          sdkmanager --install \
+          "$SDKMANAGER" --install \
             "platforms;android-36" \
             "build-tools;36.0.0"
 
-      # 7. Generate debug signing key
-      - name: Generate Signing Key
+      # 7. Generate signing key
+      - name: Generate Debug Signing Key
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           keytool -genkeypair -v \
@@ -99,30 +115,33 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US"
 
       # 8. Build APK
-      - name: Build Android APK
+      - name: Compile Android Application
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           chmod +x gradlew
+
           ./gradlew --no-daemon assembleDebug
 
       # 9. Verify APK
       - name: Verify APK
         run: |
-          APK_PATH="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
-          if [ ! -f "$APK_PATH" ]; then
-            echo "ERROR: APK was not generated!"
+          if [ ! -f "$APK" ]; then
+            echo "APK not generated"
             exit 1
           fi
 
-          echo "APK generated successfully:"
-          ls -lh "$APK_PATH"
+          mkdir -p output
+          cp "$APK" output/Abhis-VR-Player.apk
 
-      # 10. Upload APK
-      - name: Export APK
+          ls -lh output/
+
+      # 10. Export APK
+      - name: Download APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Abhi-VR-Player-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          path: output/Abhis-VR-Player.apk
           if-no-files-found: error
           retention-days: 30
