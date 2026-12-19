@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Compile Android APK
+    name: Compile Abhi VR Player
     runs-on: ubuntu-latest
 
     steps:
@@ -22,50 +22,71 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Extract Android source ZIP
+      # 2. Find and extract project ZIP automatically
       - name: Extract Android project
         run: |
+          echo "Searching for Android project ZIP..."
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No ZIP file found!"
+            echo "Repository files:"
+            ls -la
+            exit 1
+          fi
+
+          echo "Found ZIP: $ZIP_FILE"
+
           mkdir -p source
-          unzip -q source.zip -d source
+          unzip -q "$ZIP_FILE" -d source
 
-          echo "Checking Android project files..."
-          ls -la source
+          echo "Searching for Gradle project..."
 
-          test -f source/gradlew
-          test -f source/settings.gradle.kts
-          test -f source/app/build.gradle.kts
+          PROJECT_DIR=$(find source -name settings.gradle.kts -printf '%h\n' | head -n 1)
 
-      # 3. Install Java 17
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: settings.gradle.kts not found!"
+            find source -maxdepth 4 -type f
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Android project found at: $PROJECT_DIR"
+
+          test -f "$PROJECT_DIR/gradlew"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
+
+      # 3. Install Java
       - name: Setup Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      # 4. Check existing Android SDK
+      # 4. Check Android SDK
       - name: Check Android SDK
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-
+          echo "Android SDK: $ANDROID_HOME"
           which sdkmanager
           sdkmanager --version
 
-      # 5. Accept Android SDK licences
-      - name: Accept SDK Licences
+      # 5. Accept SDK licences
+      - name: Accept Android SDK Licences
         run: |
-          yes | sdkmanager --licenses
+          yes | sdkmanager --licenses || true
 
-      # 6. Install required Android SDK
-      - name: Install Android SDK packages
+      # 6. Install Android SDK packages
+      - name: Install Android SDK
         run: |
           sdkmanager --install \
             "platforms;android-36" \
             "build-tools;36.0.0"
 
       # 7. Generate debug signing key
-      - name: Generate signing key
-        working-directory: source
+      - name: Generate Signing Key
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           keytool -genkeypair -v \
             -keystore debug.keystore \
@@ -77,24 +98,31 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      # 8. Build Android APK
-      - name: Build APK
-        working-directory: source
+      # 8. Build APK
+      - name: Build Android APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
 
-      # 9. Check generated APK
+      # 9. Verify APK
       - name: Verify APK
         run: |
-          ls -lh source/app/build/outputs/apk/debug/
-          test -f source/app/build/outputs/apk/debug/app-debug.apk
+          APK_PATH="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
-      # 10. Upload APK for download
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: APK was not generated!"
+            exit 1
+          fi
+
+          echo "APK generated successfully:"
+          ls -lh "$APK_PATH"
+
+      # 10. Upload APK
       - name: Export APK
         uses: actions/upload-artifact@v4
         with:
           name: Abhi-VR-Player-APK
-          path: source/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
