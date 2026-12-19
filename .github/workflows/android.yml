@@ -4,30 +4,68 @@ name: Build Abhi VR Player APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   build:
+    name: Compile Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download source code
+
+      # 1. Download repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Java
-        uses: actions/setup-java@v4
+      # 2. Extract Android source ZIP
+      - name: Extract Android project
+        run: |
+          mkdir -p source
+          unzip -q source.zip -d source
+
+          echo "Checking Android project files..."
+          ls -la source
+
+          test -f source/gradlew
+          test -f source/settings.gradle.kts
+          test -f source/app/build.gradle.kts
+
+      # 3. Install Java 17
+      - name: Setup Java
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android platform
+      # 4. Check existing Android SDK
+      - name: Check Android SDK
         run: |
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
 
-      - name: Prepare signing key
+          which sdkmanager
+          sdkmanager --version
+
+      # 5. Accept Android SDK licences
+      - name: Accept SDK Licences
+        run: |
+          yes | sdkmanager --licenses
+
+      # 6. Install required Android SDK
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
+      # 7. Generate debug signing key
+      - name: Generate signing key
+        working-directory: source
         run: |
           keytool -genkeypair -v \
             -keystore debug.keystore \
@@ -39,13 +77,24 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
+      # 8. Build Android APK
       - name: Build APK
+        working-directory: source
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew --no-daemon assembleDebug
 
+      # 9. Check generated APK
+      - name: Verify APK
+        run: |
+          ls -lh source/app/build/outputs/apk/debug/
+          test -f source/app/build/outputs/apk/debug/app-debug.apk
+
+      # 10. Upload APK for download
       - name: Export APK
         uses: actions/upload-artifact@v4
         with:
           name: Abhi-VR-Player-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: source/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
