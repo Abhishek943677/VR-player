@@ -1,0 +1,117 @@
+
+name: Build Abhi VR Player Universal APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Universal Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+
+      # 1. Checkout repository
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Find and extract Android project
+      - name: Extract Android Project
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Android project ZIP not found"
+            ls -la
+            exit 1
+          fi
+
+          echo "Found project: $ZIP_FILE"
+
+          mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
+
+          PROJECT_DIR=$(find "$GITHUB_WORKSPACE/source" \
+            -name settings.gradle.kts -printf '%h\n' | head -n 1)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Gradle project not found"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          test -f "$PROJECT_DIR/gradlew"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
+
+      # 3. Setup Java
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 4. Setup Android SDK
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      # 5. Install SDK packages
+      - name: Install Android SDK Packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
+          yes | sdkmanager --licenses || true
+
+      # 6. Generate debug signing key
+      - name: Generate Debug Signing Key
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          keytool -genkeypair -v \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      # 7. Build Universal APK
+      - name: Build Universal APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          chmod +x gradlew
+
+          ./gradlew --no-daemon clean assembleDebug
+
+      # 8. Verify APK
+      - name: Verify APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK not generated"
+            exit 1
+          fi
+
+          mkdir -p output
+          cp "$APK" output/Abhis-VR-Player-Universal.apk
+
+          ls -lh output/
+
+      # 9. Upload APK
+      - name: Export Universal APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Abhi-VR-Player-Universal-APK
+          path: output/Abhis-VR-Player-Universal.apk
+          if-no-files-found: error
+          retention-days: 30
